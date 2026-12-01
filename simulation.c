@@ -5,7 +5,9 @@
 #include <time.h>
 
 static bool est_obstacle(TypeCase t) {
-    return (t == CASE_OBSTACLE_FORET || t == CASE_OBSTACLE_EAU);
+    return (t == CASE_OBSTACLE_FORET ||
+            t == CASE_OBSTACLE_EAU ||
+            t == CASE_OBSTACLE_FALAISE);
 }
 
 static bool case_est_libre_et_sans_unite(const Simulation *sim, int x, int y) {
@@ -48,29 +50,68 @@ static bool placer_case_speciale_aleatoire(Simulation *sim, TypeCase type, Posit
     return false;
 }
 
+// Génère des massifs cohérents : chaque massif placé contient STRICTEMENT au moins 4 cases contiguës
 static void generer_obstacles_aleatoires(Simulation *sim) {
-    int nb_blocs = 5 + rand() % 5;
+    const TypeCase types_disponibles[3] = {
+        CASE_OBSTACLE_FORET,
+        CASE_OBSTACLE_EAU,
+        CASE_OBSTACLE_FALAISE
+    };
+    const int dirs[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
 
-    for (int b = 0; b < nb_blocs; b++) {
-        int largeur = 1 + rand() % 4;
-        int hauteur = 1 + rand() % 3;
+    int nb_massifs = 6 + rand() % 3; // 6 à 8 massifs naturels (forêts, lacs, falaises)
 
-        int start_x = rand() % (COLONNES - largeur + 1);
-        int start_y = rand() % (LIGNES - hauteur + 1);
+    for (int m = 0; m < nb_massifs; m++) {
+        // Garantit d'avoir au moins 2 massifs de chaque type sur les 6 premiers
+        TypeCase type_obs = (m < 6) ? types_disponibles[m % 3] : types_disponibles[rand() % 3];
+        int taille_cible = 4 + rand() % 5; // Entre 4 et 8 cases par massif
 
-        TypeCase type_obs = (rand() % 2 == 0) ? CASE_OBSTACLE_FORET : CASE_OBSTACLE_EAU;
+        for (int essai = 0; essai < 80; essai++) {
+            int sx = rand() % COLONNES;
+            int sy = rand() % LIGNES;
 
-        for (int dy = 0; dy < hauteur; dy++) {
-            for (int dx = 0; dx < largeur; dx++) {
-                int x = start_x + dx;
-                int y = start_y + dy;
-                // Garde les abords immédiats des centres/bornes/poste libres pour ne jamais enfermer une unité
-                if (sim->grille[y][x] == CASE_LIBRE &&
-                    !est_adjacent_point_special(sim, x, y) &&
-                    !(x == sim->drone.x && y == sim->drone.y) &&
-                    !(x == sim->robot.x && y == sim->robot.y)) {
-                    sim->grille[y][x] = type_obs;
+            if (sim->grille[sy][sx] != CASE_LIBRE ||
+                est_adjacent_point_special(sim, sx, sy) ||
+                (sx == sim->drone.x && sy == sim->drone.y) ||
+                (sx == sim->robot.x && sy == sim->robot.y)) {
+                continue;
+            }
+
+            // Croissance organique (random walk / agrégation) depuis (sx, sy)
+            Position cluster[12];
+            int count = 0;
+            cluster[count++] = (Position){sx, sy};
+
+            for (int iter = 0; iter < 60 && count < taille_cible; iter++) {
+                Position base = cluster[rand() % count];
+                int d = rand() % 4;
+                int nx = base.x + dirs[d][0];
+                int ny = base.y + dirs[d][1];
+
+                if (nx < 0 || nx >= COLONNES || ny < 0 || ny >= LIGNES) continue;
+                if (sim->grille[ny][nx] != CASE_LIBRE) continue;
+                if (est_adjacent_point_special(sim, nx, ny)) continue;
+                if (nx == sim->drone.x && ny == sim->drone.y) continue;
+                if (nx == sim->robot.x && ny == sim->robot.y) continue;
+
+                bool deja_dans_cluster = false;
+                for (int k = 0; k < count; k++) {
+                    if (cluster[k].x == nx && cluster[k].y == ny) {
+                        deja_dans_cluster = true;
+                        break;
+                    }
                 }
+                if (!deja_dans_cluster) {
+                    cluster[count++] = (Position){nx, ny};
+                }
+            }
+
+            // Validation stricte : on ne valide l'obstacle QUE s'il contient au moins 4 cases !
+            if (count >= 4) {
+                for (int k = 0; k < count; k++) {
+                    sim->grille[cluster[k].y][cluster[k].x] = type_obs;
+                }
+                break;
             }
         }
     }
@@ -95,7 +136,6 @@ static Position trouver_point_recharge_le_plus_proche(const Simulation *sim, Pos
     return meilleur;
 }
 
-// Plus court chemin (BFS) pour que le technicien contourne toujours la forêt et l'eau sans jamais se bloquer
 static void avancer_technicien_vers(Simulation *sim, Position cible) {
     if (sim->technicien.x == cible.x && sim->technicien.y == cible.y) return;
 
@@ -140,7 +180,6 @@ static void avancer_technicien_vers(Simulation *sim, Position cible) {
         return;
     }
 
-    // Repli glouton si cible isolée par des obstacles aléatoires
     int dx = (sim->technicien.x < cible.x) ? 1 : (sim->technicien.x > cible.x ? -1 : 0);
     int dy = (sim->technicien.y < cible.y) ? 1 : (sim->technicien.y > cible.y ? -1 : 0);
     if (dx != 0 && !est_obstacle(sim->grille[sim->technicien.y][sim->technicien.x + dx])) {
@@ -171,6 +210,8 @@ void init_simulation(Simulation *sim) {
 
     sim->drone = premier_centre;
     sim->robot = premier_centre;
+    sim->dir_robot_x = 1;
+    sim->dir_robot_y = 0;
 
     for (int i = 0; i < 2; i++) {
         placer_case_speciale_aleatoire(sim, CASE_STATION_RECHARGE, NULL);
@@ -186,11 +227,16 @@ void init_simulation(Simulation *sim) {
 
     sim->batterie_drone = BATTERIE_MAX_DRONE;
     sim->batterie_robot = BATTERIE_MAX_ROBOT;
+    sim->accum_recharge_drone = 0.0f;
+    sim->accum_recharge_robot = 0.0f;
     sim->charge_robot = 0;
     sim->dechets_recycles = 0;
     sim->tour = 0;
     sim->en_cours = true;
-    strcpy(sim->message_alerte, "Mission lancee ! Explorez avec le drone (ZQSD).");
+
+    strcpy(sim->statut_drone, "Pret au decollage (ZQSD)");
+    strcpy(sim->statut_robot, "En attente au centre (IJKL)");
+    strcpy(sim->statut_tech, "En veille au poste atelier");
 
     for (int t = 0; t < 4; t++) {
         sim->stats.detectes[t] = 0;
@@ -238,51 +284,85 @@ void detecter_dechets_autour_drone(Simulation *sim) {
     }
 
     if (nouveaux_detectes > 0) {
-        snprintf(sim->message_alerte, sizeof(sim->message_alerte),
-                 "Alerte : %d nouveau(x) dechet(s) detecte(s) par le drone !", nouveaux_detectes);
+        snprintf(sim->statut_drone, sizeof(sim->statut_drone),
+                 "%d dechet(s) repere(s) par le radar !", nouveaux_detectes);
     }
 }
 
-void recharger_unites_sur_station(Simulation *sim) {
+// Recharge progressive : 1 seconde sur la case = +20% de la batterie max
+void mettre_a_jour_recharges_temps_reel(Simulation *sim, float dt) {
+    bool drone_remorque = (sim->etat_tech == TECH_VERS_RECHARGE && sim->cible_depannage == 1);
     TypeCase case_drone = sim->grille[sim->drone.y][sim->drone.x];
-    if ((case_drone == CASE_STATION_RECHARGE || case_drone == CASE_CENTRE_COLLECTE) &&
-        sim->batterie_drone < BATTERIE_MAX_DRONE) {
-        sim->batterie_drone += RECHARGE_PAR_ACTION;
-        if (sim->batterie_drone > BATTERIE_MAX_DRONE) sim->batterie_drone = BATTERIE_MAX_DRONE;
+
+    if (!drone_remorque && (case_drone == CASE_STATION_RECHARGE || case_drone == CASE_CENTRE_COLLECTE)) {
+        if (sim->batterie_drone < BATTERIE_MAX_DRONE) {
+            sim->accum_recharge_drone += (0.20f * (float)BATTERIE_MAX_DRONE) * dt;
+            if (sim->accum_recharge_drone >= 1.0f) {
+                int gain = (int)sim->accum_recharge_drone;
+                sim->batterie_drone += gain;
+                sim->accum_recharge_drone -= (float)gain;
+                if (sim->batterie_drone >= BATTERIE_MAX_DRONE) {
+                    sim->batterie_drone = BATTERIE_MAX_DRONE;
+                    sim->accum_recharge_drone = 0.0f;
+                    strcpy(sim->statut_drone, "Batterie pleine (100%)");
+                } else {
+                    int pct = (sim->batterie_drone * 100) / BATTERIE_MAX_DRONE;
+                    snprintf(sim->statut_drone, sizeof(sim->statut_drone), "Recharge en cours... (%d%%)", pct);
+                }
+            }
+        }
+    } else {
+        sim->accum_recharge_drone = 0.0f;
     }
 
+    bool robot_remorque = (sim->etat_tech == TECH_VERS_RECHARGE && sim->cible_depannage == 2);
     TypeCase case_robot = sim->grille[sim->robot.y][sim->robot.x];
-    if ((case_robot == CASE_STATION_RECHARGE || case_robot == CASE_CENTRE_COLLECTE) &&
-        sim->batterie_robot < BATTERIE_MAX_ROBOT) {
-        sim->batterie_robot += RECHARGE_PAR_ACTION;
-        if (sim->batterie_robot > BATTERIE_MAX_ROBOT) sim->batterie_robot = BATTERIE_MAX_ROBOT;
+
+    if (!robot_remorque && (case_robot == CASE_STATION_RECHARGE || case_robot == CASE_CENTRE_COLLECTE)) {
+        if (sim->batterie_robot < BATTERIE_MAX_ROBOT) {
+            sim->accum_recharge_robot += (0.20f * (float)BATTERIE_MAX_ROBOT) * dt;
+            if (sim->accum_recharge_robot >= 1.0f) {
+                int gain = (int)sim->accum_recharge_robot;
+                sim->batterie_robot += gain;
+                sim->accum_recharge_robot -= (float)gain;
+                if (sim->batterie_robot >= BATTERIE_MAX_ROBOT) {
+                    sim->batterie_robot = BATTERIE_MAX_ROBOT;
+                    sim->accum_recharge_robot = 0.0f;
+                    strcpy(sim->statut_robot, "Batterie pleine (100%)");
+                } else {
+                    int pct = (sim->batterie_robot * 100) / BATTERIE_MAX_ROBOT;
+                    snprintf(sim->statut_robot, sizeof(sim->statut_robot), "Recharge en cours... (%d%%)", pct);
+                }
+            }
+        }
+    } else {
+        sim->accum_recharge_robot = 0.0f;
     }
 }
 
 void mettre_a_jour_technicien(Simulation *sim) {
-    // 1. Déclenchement automatique dès qu'une unité tombe à 0 de batterie
     if (sim->etat_tech == TECH_INACTIF) {
         if (sim->batterie_drone <= 0) {
             sim->etat_tech = TECH_VERS_UNITE;
             sim->cible_depannage = 1;
-            strcpy(sim->message_alerte, "PANNE DRONE ! Le technicien (T) intervient automatiquement.");
+            strcpy(sim->statut_tech, "En route vers le Drone en panne");
         } else if (sim->batterie_robot <= 0) {
             sim->etat_tech = TECH_VERS_UNITE;
             sim->cible_depannage = 2;
-            strcpy(sim->message_alerte, "PANNE ROBOT ! Le technicien (T) intervient automatiquement.");
+            strcpy(sim->statut_tech, "En route vers le Robot en panne");
         } else {
+            strcpy(sim->statut_tech, "En veille au poste atelier");
             return;
         }
     }
 
-    // 2. Progression autonome pas à pas
     if (sim->etat_tech == TECH_VERS_UNITE) {
         Position pos_unite = (sim->cible_depannage == 1) ? sim->drone : sim->robot;
         if (sim->technicien.x == pos_unite.x && sim->technicien.y == pos_unite.y) {
             sim->destination_tech = trouver_point_recharge_le_plus_proche(sim, pos_unite);
             sim->etat_tech = TECH_VERS_RECHARGE;
-            snprintf(sim->message_alerte, sizeof(sim->message_alerte),
-                     "Technicien : remorquage du %s vers la recharge la plus proche !",
+            snprintf(sim->statut_tech, sizeof(sim->statut_tech),
+                     "Remorquage du %s vers la recharge",
                      sim->cible_depannage == 1 ? "Drone" : "Robot");
         } else {
             avancer_technicien_vers(sim, pos_unite);
@@ -291,42 +371,47 @@ void mettre_a_jour_technicien(Simulation *sim) {
         if (sim->technicien.x == sim->destination_tech.x && sim->technicien.y == sim->destination_tech.y) {
             if (sim->cible_depannage == 1) {
                 sim->drone = sim->destination_tech;
-                sim->batterie_drone = BATTERIE_MAX_DRONE;
+                sim->batterie_drone = 1;
+                strcpy(sim->statut_drone, "Depose sur borne : recharge...");
                 detecter_dechets_autour_drone(sim);
             } else if (sim->cible_depannage == 2) {
                 sim->robot = sim->destination_tech;
-                sim->batterie_robot = BATTERIE_MAX_ROBOT;
+                sim->batterie_robot = 1;
+                strcpy(sim->statut_robot, "Depose sur borne : recharge...");
                 if (sim->grille[sim->robot.y][sim->robot.x] == CASE_CENTRE_COLLECTE && sim->charge_robot > 0) {
                     sim->dechets_recycles += sim->charge_robot;
                     sim->charge_robot = 0;
                 }
             }
-            snprintf(sim->message_alerte, sizeof(sim->message_alerte),
-                     "%s depanne et recharge a 100%% ! Retour du technicien.",
-                     sim->cible_depannage == 1 ? "Drone" : "Robot");
+            strcpy(sim->statut_tech, "Retour vers le poste atelier");
             sim->cible_depannage = 0;
             sim->etat_tech = TECH_RETOUR_POSTE;
         } else {
             avancer_technicien_vers(sim, sim->destination_tech);
-            if (sim->cible_depannage == 1) sim->drone = sim->technicien;
-            else if (sim->cible_depannage == 2) sim->robot = sim->technicien;
+            if (sim->cible_depannage == 1) {
+                sim->drone = sim->technicien;
+                strcpy(sim->statut_drone, "Remorque par le technicien");
+            } else if (sim->cible_depannage == 2) {
+                sim->robot = sim->technicien;
+                strcpy(sim->statut_robot, "Remorque par le technicien");
+            }
         }
     } else if (sim->etat_tech == TECH_RETOUR_POSTE) {
         if (sim->batterie_drone <= 0) {
             sim->etat_tech = TECH_VERS_UNITE;
             sim->cible_depannage = 1;
-            strcpy(sim->message_alerte, "Nouvelle panne (Drone) ! Le technicien bifurque.");
+            strcpy(sim->statut_tech, "Bifurque vers le Drone en panne");
             return;
         } else if (sim->batterie_robot <= 0) {
             sim->etat_tech = TECH_VERS_UNITE;
             sim->cible_depannage = 2;
-            strcpy(sim->message_alerte, "Nouvelle panne (Robot) ! Le technicien bifurque.");
+            strcpy(sim->statut_tech, "Bifurque vers le Robot en panne");
             return;
         }
 
         if (sim->technicien.x == sim->poste_technicien.x && sim->technicien.y == sim->poste_technicien.y) {
             sim->etat_tech = TECH_INACTIF;
-            strcpy(sim->message_alerte, "Technicien de retour a son poste.");
+            strcpy(sim->statut_tech, "En veille au poste atelier");
         } else {
             avancer_technicien_vers(sim, sim->poste_technicien);
         }
@@ -335,7 +420,7 @@ void mettre_a_jour_technicien(Simulation *sim) {
 
 void deplacer_drone(Simulation *sim, int dx, int dy) {
     if (sim->batterie_drone <= 0) {
-        strcpy(sim->message_alerte, "Drone en panne (0%) ! Le technicien arrive automatiquement...");
+        strcpy(sim->statut_drone, "En panne (0%) - Attente technicien");
         return;
     }
 
@@ -347,25 +432,33 @@ void deplacer_drone(Simulation *sim, int dx, int dy) {
             sim->drone.x = nx;
             sim->drone.y = ny;
             sim->batterie_drone--;
-            strcpy(sim->message_alerte, "Surveillance drone en cours...");
+            sim->accum_recharge_drone = 0.0f;
 
             if (sim->grille[ny][nx] == CASE_STATION_RECHARGE || sim->grille[ny][nx] == CASE_CENTRE_COLLECTE) {
-                sim->batterie_drone = BATTERIE_MAX_DRONE;
-                strcpy(sim->message_alerte, "Drone recharge a 100% !");
+                strcpy(sim->statut_drone, "Sur zone de recharge (+20%/s)");
             } else if (sim->batterie_drone == 0) {
-                strcpy(sim->message_alerte, "PANNE DRONE (0%) ! Le technicien quitte son poste...");
-            } else if (sim->batterie_drone <= 10) {
-                strcpy(sim->message_alerte, "ATTENTION : Batterie DRONE faible ! Rejoignez S ou C.");
+                strcpy(sim->statut_drone, "EN PANNE (0%) ! Appel atelier");
+            } else if (sim->batterie_drone <= 12) {
+                strcpy(sim->statut_drone, "Batterie faible ! Cherche borne");
+            } else {
+                strcpy(sim->statut_drone, "Patrouille et scan de la zone");
             }
 
             detecter_dechets_autour_drone(sim);
+        } else {
+            strcpy(sim->statut_drone, "Obstacle bloque le passage");
         }
     }
 }
 
 void deplacer_robot(Simulation *sim, int dx, int dy) {
+    if (dx != 0 || dy != 0) {
+        sim->dir_robot_x = dx;
+        sim->dir_robot_y = dy;
+    }
+
     if (sim->batterie_robot <= 0) {
-        strcpy(sim->message_alerte, "Robot en panne (0%) ! Le technicien arrive automatiquement...");
+        strcpy(sim->statut_robot, "En panne (0%) - Attente technicien");
         return;
     }
 
@@ -377,7 +470,8 @@ void deplacer_robot(Simulation *sim, int dx, int dy) {
             sim->robot.x = nx;
             sim->robot.y = ny;
             sim->batterie_robot--;
-            strcpy(sim->message_alerte, "Deplacement robot...");
+            sim->accum_recharge_robot = 0.0f;
+            strcpy(sim->statut_robot, "En deplacement sur la reserve");
 
             if (sim->grille[ny][nx] == CASE_DECHET_DETECTE) {
                 if (sim->charge_robot < CAPACITE_ROBOT) {
@@ -388,33 +482,34 @@ void deplacer_robot(Simulation *sim, int dx, int dy) {
                     if (td >= DECHET_PLASTIQUE && td <= DECHET_VERRE) {
                         sim->stats.recycles[td]++;
                     }
-                    snprintf(sim->message_alerte, sizeof(sim->message_alerte),
-                             "Dechet ramasse (%s) ! Charge : %d/%d",
+                    snprintf(sim->statut_robot, sizeof(sim->statut_robot),
+                             "Collecte : %s (%d/%d)",
                              td == DECHET_PLASTIQUE ? "Plastique" : (td == DECHET_METAL ? "Metal" : "Verre"),
                              sim->charge_robot, CAPACITE_ROBOT);
                 } else {
-                    strcpy(sim->message_alerte, "Benne du robot pleine (3/3) ! Videz au centre C.");
+                    strcpy(sim->statut_robot, "Benne pleine (3/3) -> Direction centre");
                 }
             }
 
             if (sim->grille[ny][nx] == CASE_CENTRE_COLLECTE) {
-                sim->batterie_robot = BATTERIE_MAX_ROBOT;
                 if (sim->charge_robot > 0) {
-                    sim->dechets_recycles += sim->charge_robot;
-                    snprintf(sim->message_alerte, sizeof(sim->message_alerte),
-                             "%d dechet(s) deposes au centre + Batterie robot rechargee !", sim->charge_robot);
+                    int nb = sim->charge_robot;
+                    sim->dechets_recycles += nb;
                     sim->charge_robot = 0;
+                    snprintf(sim->statut_robot, sizeof(sim->statut_robot),
+                             "%d dechet(s) deposes + Recharge (+20%%/s)", nb);
                 } else {
-                    strcpy(sim->message_alerte, "Robot recharge a 100% au centre de collecte !");
+                    strcpy(sim->statut_robot, "Sur centre de tri : recharge (+20%/s)");
                 }
             } else if (sim->grille[ny][nx] == CASE_STATION_RECHARGE) {
-                sim->batterie_robot = BATTERIE_MAX_ROBOT;
-                strcpy(sim->message_alerte, "Robot recharge a 100% sur la station S !");
+                strcpy(sim->statut_robot, "Sur borne : recharge (+20%/s)");
             } else if (sim->batterie_robot == 0) {
-                strcpy(sim->message_alerte, "PANNE ROBOT (0%) ! Le technicien quitte son poste...");
+                strcpy(sim->statut_robot, "EN PANNE (0%) ! Appel atelier");
             } else if (sim->batterie_robot <= 10) {
-                strcpy(sim->message_alerte, "ATTENTION : Batterie ROBOT faible ! Rejoignez S ou C.");
+                strcpy(sim->statut_robot, "Batterie faible ! Cherche borne");
             }
+        } else {
+            strcpy(sim->statut_robot, "Obstacle bloque le passage");
         }
     }
 }

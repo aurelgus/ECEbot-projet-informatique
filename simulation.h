@@ -10,13 +10,13 @@
 // Constantes batterie
 #define BATTERIE_MAX_DRONE 60
 #define BATTERIE_MAX_ROBOT 50
-#define RECHARGE_PAR_ACTION 15
 
 // Types de cases sur la grille
 typedef enum {
     CASE_LIBRE = 0,
     CASE_OBSTACLE_FORET,
     CASE_OBSTACLE_EAU,
+    CASE_OBSTACLE_FALAISE,
     CASE_CENTRE_COLLECTE,
     CASE_STATION_RECHARGE,
     CASE_POSTE_TECHNICIEN,
@@ -52,31 +52,39 @@ typedef enum {
     TECH_RETOUR_POSTE      // Retourne à sa case dédiée
 } EtatTechnicien;
 
-// État complet de la simulation (Moteur)
+// État complet de la simulation (Moteur pur)
 typedef struct {
     TypeCase grille[LIGNES][COLONNES];
     TypeDechet types_dechets[LIGNES][COLONNES];
 
     Position drone;
     Position robot;
+    int dir_robot_x; // Direction du dernier mouvement du robot (-1, 0, 1)
+    int dir_robot_y;
 
     // Technicien et sa case dédiée
     Position poste_technicien;
     Position technicien;
     EtatTechnicien etat_tech;
     int cible_depannage;        // 0 = aucune, 1 = drone, 2 = robot
-    Position destination_tech;  // Cible actuelle du technicien (unité ou borne/centre)
+    Position destination_tech;  // Cible actuelle du technicien
 
     int batterie_drone;
     int batterie_robot;
+    float accum_recharge_drone; // Accumulateur temps réel pour recharge 20%/s
+    float accum_recharge_robot; // Accumulateur temps réel pour recharge 20%/s
 
     int charge_robot;       // Nombre de déchets actuellement portés par le robot
-    int dechets_recycles;   // Score total de déchets ramenés aux centres
+    int dechets_recycles;   // Total des déchets ramenés aux centres
     StatsDechets stats;     // Statistiques détaillées par type
 
     int tour;               // Compteur de tours / actions
     bool en_cours;          // État de la partie
-    char message_alerte[90];
+
+    // États textuels simples en temps réel pour chaque acteur
+    char statut_drone[64];
+    char statut_robot[64];
+    char statut_tech[64];
 } Simulation;
 
 // Prototypes du moteur
@@ -85,7 +93,7 @@ void generer_dechet_aleatoire(Simulation *sim);
 void detecter_dechets_autour_drone(Simulation *sim);
 void deplacer_drone(Simulation *sim, int dx, int dy);
 void deplacer_robot(Simulation *sim, int dx, int dy);
-void recharger_unites_sur_station(Simulation *sim);
+void mettre_a_jour_recharges_temps_reel(Simulation *sim, float dt);
 void mettre_a_jour_technicien(Simulation *sim);
 
 #endif
