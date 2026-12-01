@@ -35,10 +35,10 @@ static bool est_adjacent_point_special(const Simulation *sim, int x, int y) {
 }
 
 static bool placer_case_speciale_aleatoire(Simulation *sim, TypeCase type, Position *pos_out) {
-    for (int tentatives = 0; tentatives < 200; tentatives++) {
+    for (int tentatives = 0; tentatives < 300; tentatives++) {
         int x = rand() % COLONNES;
         int y = rand() % LIGNES;
-        if (sim->grille[y][x] == CASE_LIBRE) {
+        if (sim->grille[y][x] == CASE_LIBRE && !est_adjacent_point_special(sim, x, y)) {
             sim->grille[y][x] = type;
             if (pos_out != NULL) {
                 pos_out->x = x;
@@ -50,7 +50,7 @@ static bool placer_case_speciale_aleatoire(Simulation *sim, TypeCase type, Posit
     return false;
 }
 
-// Génère des massifs cohérents : chaque massif placé contient STRICTEMENT au moins 4 cases contiguës
+// Génère des massifs cohérents adaptés à la carte 35x25 (12 à 16 massifs de 4 à 10 cases contiguës)
 static void generer_obstacles_aleatoires(Simulation *sim) {
     const TypeCase types_disponibles[3] = {
         CASE_OBSTACLE_FORET,
@@ -59,14 +59,14 @@ static void generer_obstacles_aleatoires(Simulation *sim) {
     };
     const int dirs[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
 
-    int nb_massifs = 6 + rand() % 3; // 6 à 8 massifs naturels (forêts, lacs, falaises)
+    // Surface multipliée par ~2.33 par rapport au 25x15 : 12 à 16 massifs
+    int nb_massifs = 12 + rand() % 5;
 
     for (int m = 0; m < nb_massifs; m++) {
-        // Garantit d'avoir au moins 2 massifs de chaque type sur les 6 premiers
-        TypeCase type_obs = (m < 6) ? types_disponibles[m % 3] : types_disponibles[rand() % 3];
-        int taille_cible = 4 + rand() % 5; // Entre 4 et 8 cases par massif
+        TypeCase type_obs = (m < 9) ? types_disponibles[m % 3] : types_disponibles[rand() % 3];
+        int taille_cible = 4 + rand() % 7; // Entre 4 et 10 cases contiguës
 
-        for (int essai = 0; essai < 80; essai++) {
+        for (int essai = 0; essai < 100; essai++) {
             int sx = rand() % COLONNES;
             int sy = rand() % LIGNES;
 
@@ -77,12 +77,11 @@ static void generer_obstacles_aleatoires(Simulation *sim) {
                 continue;
             }
 
-            // Croissance organique (random walk / agrégation) depuis (sx, sy)
-            Position cluster[12];
+            Position cluster[14];
             int count = 0;
             cluster[count++] = (Position){sx, sy};
 
-            for (int iter = 0; iter < 60 && count < taille_cible; iter++) {
+            for (int iter = 0; iter < 80 && count < taille_cible; iter++) {
                 Position base = cluster[rand() % count];
                 int d = rand() % 4;
                 int nx = base.x + dirs[d][0];
@@ -106,7 +105,6 @@ static void generer_obstacles_aleatoires(Simulation *sim) {
                 }
             }
 
-            // Validation stricte : on ne valide l'obstacle QUE s'il contient au moins 4 cases !
             if (count >= 4) {
                 for (int k = 0; k < count; k++) {
                     sim->grille[cluster[k].y][cluster[k].x] = type_obs;
@@ -199,7 +197,8 @@ void init_simulation(Simulation *sim) {
         }
     }
 
-    int nb_centres = 2 + rand() % 2;
+    // 4 à 5 centres de tri répartis sur la carte 35x25
+    int nb_centres = 4 + rand() % 2;
     Position premier_centre = {2, 2};
     for (int i = 0; i < nb_centres; i++) {
         Position c;
@@ -213,10 +212,12 @@ void init_simulation(Simulation *sim) {
     sim->dir_robot_x = 1;
     sim->dir_robot_y = 0;
 
-    for (int i = 0; i < 2; i++) {
+    // 4 bornes de recharge sur la carte 35x25
+    for (int i = 0; i < 4; i++) {
         placer_case_speciale_aleatoire(sim, CASE_STATION_RECHARGE, NULL);
     }
 
+    // Poste atelier du technicien
     placer_case_speciale_aleatoire(sim, CASE_POSTE_TECHNICIEN, &sim->poste_technicien);
     sim->technicien = sim->poste_technicien;
     sim->etat_tech = TECH_INACTIF;
@@ -243,14 +244,15 @@ void init_simulation(Simulation *sim) {
         sim->stats.recycles[t] = 0;
     }
 
-    for (int i = 0; i < 6; i++) {
+    // 14 déchets cachés initiaux pour la carte 35x25
+    for (int i = 0; i < 14; i++) {
         generer_dechet_aleatoire(sim);
     }
     detecter_dechets_autour_drone(sim);
 }
 
 void generer_dechet_aleatoire(Simulation *sim) {
-    for (int tentatives = 0; tentatives < 150; tentatives++) {
+    for (int tentatives = 0; tentatives < 200; tentatives++) {
         int x = rand() % COLONNES;
         int y = rand() % LIGNES;
 
@@ -289,7 +291,6 @@ void detecter_dechets_autour_drone(Simulation *sim) {
     }
 }
 
-// Recharge progressive : 1 seconde sur la case = +20% de la batterie max
 void mettre_a_jour_recharges_temps_reel(Simulation *sim, float dt) {
     bool drone_remorque = (sim->etat_tech == TECH_VERS_RECHARGE && sim->cible_depannage == 1);
     TypeCase case_drone = sim->grille[sim->drone.y][sim->drone.x];
@@ -438,7 +439,7 @@ void deplacer_drone(Simulation *sim, int dx, int dy) {
                 strcpy(sim->statut_drone, "Sur zone de recharge (+20%/s)");
             } else if (sim->batterie_drone == 0) {
                 strcpy(sim->statut_drone, "EN PANNE (0%) ! Appel atelier");
-            } else if (sim->batterie_drone <= 12) {
+            } else if (sim->batterie_drone <= 18) {
                 strcpy(sim->statut_drone, "Batterie faible ! Cherche borne");
             } else {
                 strcpy(sim->statut_drone, "Patrouille et scan de la zone");
@@ -505,7 +506,7 @@ void deplacer_robot(Simulation *sim, int dx, int dy) {
                 strcpy(sim->statut_robot, "Sur borne : recharge (+20%/s)");
             } else if (sim->batterie_robot == 0) {
                 strcpy(sim->statut_robot, "EN PANNE (0%) ! Appel atelier");
-            } else if (sim->batterie_robot <= 10) {
+            } else if (sim->batterie_robot <= 16) {
                 strcpy(sim->statut_robot, "Batterie faible ! Cherche borne");
             }
         } else {

@@ -3,13 +3,14 @@
 
 #include <stdbool.h>
 
-#define LIGNES 15
-#define COLONNES 25
+// Dimensions agrandies de la réserve naturelle : 35 colonnes (longueur) x 25 lignes (largeur)
+#define LIGNES 25
+#define COLONNES 35
 #define CAPACITE_ROBOT 3
 
-// Constantes batterie
-#define BATTERIE_MAX_DRONE 60
-#define BATTERIE_MAX_ROBOT 50
+// Constantes batterie adaptées à la taille de la grande carte (35x25)
+#define BATTERIE_MAX_DRONE 95
+#define BATTERIE_MAX_ROBOT 80
 
 // Types de cases sur la grille
 typedef enum {
@@ -34,8 +35,8 @@ typedef enum {
 
 // Coordonnées sur la grille
 typedef struct {
-    int x; // Colonne
-    int y; // Ligne
+    int x; // Colonne (0 .. COLONNES-1)
+    int y; // Ligne   (0 .. LIGNES-1)
 } Position;
 
 // Statistiques par type de déchet

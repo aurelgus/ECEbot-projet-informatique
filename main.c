@@ -65,7 +65,8 @@ int main(void) {
 
         if (action_effectuee && sim.en_cours) {
             sim.tour++;
-            if (sim.tour % 12 == 0) {
+            // Apparition de nouveaux déchets légèrement plus fréquente sur la grande carte 35x25
+            if (sim.tour % 10 == 0) {
                 generer_dechet_aleatoire(&sim);
                 detecter_dechets_autour_drone(&sim);
             }
@@ -77,7 +78,7 @@ int main(void) {
 
         if (sim.en_cours && (sim.etat_tech != TECH_INACTIF || sim.batterie_drone <= 0 || sim.batterie_robot <= 0)) {
             timer_tech += dt;
-            if (timer_tech >= 0.14f) {
+            if (timer_tech >= 0.12f) {
                 timer_tech = 0.0f;
                 mettre_a_jour_technicien(&sim);
             }
