@@ -6,7 +6,7 @@
 // Dimensions agrandies de la réserve naturelle : 35 colonnes (longueur) x 25 lignes (largeur)
 #define LIGNES 25
 #define COLONNES 35
-#define CAPACITE_ROBOT 3
+#define CAPACITE_ROBOT 2
 
 // Constantes batterie adaptées à la taille de la grande carte (35x25)
 #define BATTERIE_MAX_DRONE 95
