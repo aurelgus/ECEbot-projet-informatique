@@ -3,12 +3,13 @@
 
 #include <stdbool.h>
 
-// Dimensions agrandies de la réserve naturelle : 35 colonnes (longueur) x 25 lignes (largeur)
+// Dimensions de la réserve naturelle : 35 colonnes x 25 lignes
 #define LIGNES 25
 #define COLONNES 35
 #define CAPACITE_ROBOT 3
+#define NB_ROBOTS 3
 
-// Constantes batterie adaptées à la taille de la grande carte (35x25)
+// Constantes batterie
 #define BATTERIE_MAX_DRONE 95
 #define BATTERIE_MAX_ROBOT 80
 
@@ -33,24 +34,46 @@ typedef enum {
     DECHET_VERRE
 } TypeDechet;
 
+// Mode de fonctionnement de la simulation
+typedef enum {
+    MODE_MANUEL = 0,
+    MODE_AUTOMATIQUE
+} ModeSimulation;
+
 // Coordonnées sur la grille
 typedef struct {
-    int x; // Colonne (0 .. COLONNES-1)
-    int y; // Ligne   (0 .. LIGNES-1)
+    int x;
+    int y;
 } Position;
+
+// Structure d'un robot de collecte (architecture multi-robots)
+typedef struct {
+    int id;
+    Position pos;
+    int dir_x;
+    int dir_y;
+    int batterie;
+    float accum_recharge;
+    int charge;
+    bool en_panne;
+    bool en_recharge_auto; // Hystérésis de recharge : empêche l'oscillation sur 2 cases
+    Position cible_actuelle;
+    bool a_cible;
+    char statut[64];
+} RobotCollecte;
 
 // Statistiques par type de déchet
 typedef struct {
-    int detectes[4]; // Indexés par TypeDechet (1=Plastique, 2=Métal, 3=Verre)
+    int detectes[4];
     int recycles[4];
 } StatsDechets;
 
 // État du technicien de dépannage
 typedef enum {
-    TECH_INACTIF = 0,      // Au poste de garde
-    TECH_VERS_UNITE,       // En route vers l'unité en panne
-    TECH_VERS_RECHARGE,    // Transporte l'unité vers la borne/centre le plus proche
-    TECH_RETOUR_POSTE      // Retourne à sa case dédiée
+    TECH_INACTIF = 0,
+    TECH_VERS_UNITE,
+    TECH_VERS_RECHARGE,
+    TECH_RETOUR_POSTE
 } EtatTechnicien;
 
 // État complet de la simulation (Moteur pur)
@@ -58,42 +81,45 @@ typedef struct {
     TypeCase grille[LIGNES][COLONNES];
     TypeDechet types_dechets[LIGNES][COLONNES];
 
-    Position drone;
-    Position robot;
-    int dir_robot_x; // Direction du dernier mouvement du robot (-1, 0, 1)
-    int dir_robot_y;
+    ModeSimulation mode;
 
-    // Technicien et sa case dédiée
+    // Drone de reconnaissance
+    Position drone;
+    int batterie_drone;
+    float accum_recharge_drone;
+    bool drone_en_recharge_auto;
+    int dir_patrouille_x;
+    int dir_patrouille_y;
+    char statut_drone[64];
+
+    // Flotte de robots coopératifs
+    RobotCollecte robots[NB_ROBOTS];
+    int robot_actif_manuel;
+
+    // Technicien et file d'intervention
     Position poste_technicien;
     Position technicien;
     EtatTechnicien etat_tech;
-    int cible_depannage;        // 0 = aucune, 1 = drone, 2 = robot
-    Position destination_tech;  // Cible actuelle du technicien
-
-    int batterie_drone;
-    int batterie_robot;
-    float accum_recharge_drone; // Accumulateur temps réel pour recharge 20%/s
-    float accum_recharge_robot; // Accumulateur temps réel pour recharge 20%/s
-
-    int charge_robot;       // Nombre de déchets actuellement portés par le robot
-    int dechets_recycles;   // Total des déchets ramenés aux centres
-    StatsDechets stats;     // Statistiques détaillées par type
-
-    int tour;               // Compteur de tours / actions
-    bool en_cours;          // État de la partie
-
-    // États textuels simples en temps réel pour chaque acteur
-    char statut_drone[64];
-    char statut_robot[64];
+    int cible_type;         // 0 = aucune, 1 = drone, 2 = robot
+    int cible_robot_idx;    // Index du robot remorqué (0 .. NB_ROBOTS-1)
+    Position destination_tech;
     char statut_tech[64];
+
+    int dechets_recycles;
+    StatsDechets stats;
+
+    int tour;
+    bool en_cours;
 } Simulation;
 
 // Prototypes du moteur
 void init_simulation(Simulation *sim);
+void basculer_mode_simulation(Simulation *sim);
 void generer_dechet_aleatoire(Simulation *sim);
 void detecter_dechets_autour_drone(Simulation *sim);
 void deplacer_drone(Simulation *sim, int dx, int dy);
-void deplacer_robot(Simulation *sim, int dx, int dy);
+void deplacer_robot_index(Simulation *sim, int idx, int dx, int dy);
+void executer_tour_automatique(Simulation *sim);
 void mettre_a_jour_recharges_temps_reel(Simulation *sim, float dt);
 void mettre_a_jour_technicien(Simulation *sim);
 
