@@ -7,7 +7,6 @@
 #define LIGNES 25
 #define COLONNES 35
 #define CAPACITE_ROBOT 3
-#define NB_ROBOTS 3
 
 // Constantes batterie
 #define BATTERIE_MAX_DRONE 95
