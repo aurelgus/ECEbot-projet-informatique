@@ -214,7 +214,122 @@ static void avancer_technicien_vers(Simulation *sim, Position cible) {
     }
 }
 
+void init_simulation(Simulation *sim) {
+    srand((unsigned int)time(NULL));
 
+    for (int y = 0; y < LIGNES; y++) {
+        for (int x = 0; x < COLONNES; x++) {
+            sim->grille[y][x] = CASE_LIBRE;
+            sim->types_dechets[y][x] = DECHET_AUCUN;
+        }
+    }
+
+    sim->mode = MODE_AUTOMATIQUE;
+
+    int nb_centres = 4 + rand() % 2;
+    Position centres[6];
+    int nb_places = 0;
+    for (int i = 0; i < nb_centres; i++) {
+        Position c;
+        if (placer_case_speciale_aleatoire(sim, CASE_CENTRE_COLLECTE, &c)) {
+            centres[nb_places++] = c;
+        }
+    }
+    if (nb_places == 0) {
+        centres[0] = (Position){2, 2};
+        sim->grille[2][2] = CASE_CENTRE_COLLECTE;
+        nb_places = 1;
+    }
+
+    sim->drone = centres[0];
+    sim->batterie_drone = BATTERIE_MAX_DRONE;
+    sim->accum_recharge_drone = 0.0f;
+    sim->drone_en_recharge_auto = false;
+    sim->dir_patrouille_x = 1;
+    sim->dir_patrouille_y = 1;
+    strcpy(sim->statut_drone, "Patrouille autonome active");
+
+    for (int i = 0; i < 4; i++) {
+        placer_case_speciale_aleatoire(sim, CASE_STATION_RECHARGE, NULL);
+    }
+
+    placer_case_speciale_aleatoire(sim, CASE_POSTE_TECHNICIEN, &sim->poste_technicien);
+    sim->technicien = sim->poste_technicien;
+    sim->etat_tech = TECH_INACTIF;
+    sim->cible_type = 0;
+    sim->cible_robot_idx = -1;
+    sim->destination_tech = sim->poste_technicien;
+    strcpy(sim->statut_tech, "En veille au poste atelier");
+
+    generer_obstacles_aleatoires(sim);
+
+    for (int i = 0; i < NB_ROBOTS; i++) {
+        sim->robots[i].id = i + 1;
+        Position pos_depart = centres[i % nb_places];
+        if (case_occupee_par_autre_robot(sim, i, pos_depart.x, pos_depart.y)) {
+            const int dirs[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+            for (int d = 0; d < 4; d++) {
+                int nx = pos_depart.x + dirs[d][0];
+                int ny = pos_depart.y + dirs[d][1];
+                if (nx >= 0 && nx < COLONNES && ny >= 0 && ny < LIGNES &&
+                    !est_obstacle(sim->grille[ny][nx]) &&
+                    !case_occupee_par_autre_robot(sim, i, nx, ny)) {
+                    pos_depart = (Position){nx, ny};
+                    break;
+                }
+            }
+        }
+        sim->robots[i].pos = pos_depart;
+        sim->robots[i].dir_x = 1;
+        sim->robots[i].dir_y = 0;
+        sim->robots[i].batterie = BATTERIE_MAX_ROBOT;
+        sim->robots[i].accum_recharge = 0.0f;
+        sim->robots[i].charge = 0;
+        sim->robots[i].en_panne = false;
+        sim->robots[i].en_recharge_auto = false;
+        sim->robots[i].cible_actuelle = pos_depart;
+        sim->robots[i].a_cible = false;
+        snprintf(sim->robots[i].statut, sizeof(sim->robots[i].statut), "R%d : Pret (IA active)", i + 1);
+    }
+    sim->robot_actif_manuel = 0;
+
+    sim->dechets_recycles = 0;
+    sim->tour = 0;
+    sim->en_cours = true;
+
+    for (int t = 0; t < 4; t++) {
+        sim->stats.detectes[t] = 0;
+        sim->stats.recycles[t] = 0;
+    }
+
+    for (int i = 0; i < 16; i++) {
+        generer_dechet_aleatoire(sim);
+    }
+    detecter_dechets_autour_drone(sim);
+}
+
+void basculer_mode_simulation(Simulation *sim) {
+    if (sim->mode == MODE_MANUEL) {
+        sim->mode = MODE_AUTOMATIQUE;
+        strcpy(sim->statut_drone, "Mode AUTO : scan autonome");
+        for (int i = 0; i < NB_ROBOTS; i++) {
+            if (sim->robots[i].batterie > 0) {
+                snprintf(sim->robots[i].statut, sizeof(sim->robots[i].statut), "R%d : Recherche dechet", i + 1);
+            }
+        }
+    } else {
+        sim->mode = MODE_MANUEL;
+        sim->drone_en_recharge_auto = false;
+        strcpy(sim->statut_drone, "Mode MANUEL : ZQSD");
+        for (int i = 0; i < NB_ROBOTS; i++) {
+            sim->robots[i].en_recharge_auto = false;
+            if (sim->robots[i].batterie > 0) {
+                snprintf(sim->robots[i].statut, sizeof(sim->robots[i].statut),
+                         i == sim->robot_actif_manuel ? "R%d : Actif (IJKL)" : "R%d : En veille (TAB)", i + 1);
+            }
+        }
+    }
+}
 
 void generer_dechet_aleatoire(Simulation *sim) {
     for (int tentatives = 0; tentatives < 200; tentatives++) {
