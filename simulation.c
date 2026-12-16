@@ -10,7 +10,15 @@ static bool est_obstacle(TypeCase t) {
             t == CASE_OBSTACLE_FALAISE);
 }
 
-
+static bool case_occupee_par_autre_robot(const Simulation *sim, int idx_ignore, int x, int y) {
+    for (int i = 0; i < NB_ROBOTS; i++) {
+        if (i == idx_ignore) continue;
+        if (sim->robots[i].pos.x == x && sim->robots[i].pos.y == y) {
+            return true;
+        }
+    }
+    return false;
+}
 
 static bool case_est_libre_et_sans_unite(const Simulation *sim, int x, int y) {
     if (sim->grille[y][x] != CASE_LIBRE) return false;
