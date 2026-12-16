@@ -123,57 +123,7 @@ static void generer_obstacles_aleatoires(Simulation *sim) {
 }
 
 // Plus court chemin BFS contournant les obstacles et les autres robots
-static bool calculer_prochain_pas_bfs(const Simulation *sim, Position depart, Position cible,
-                                      int idx_robot_ignore, bool eviter_robots, Position *pas_out) {
-    if (depart.x == cible.x && depart.y == cible.y) return false;
 
-    bool visite[LIGNES][COLONNES] = {{false}};
-    Position parent[LIGNES][COLONNES];
-    Position file[LIGNES * COLONNES];
-    int tete = 0, queue = 0;
-
-    visite[depart.y][depart.x] = true;
-    parent[depart.y][depart.x] = depart;
-    file[queue++] = depart;
-
-    const int dirs[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
-    bool trouve = false;
-
-    while (tete < queue) {
-        Position cur = file[tete++];
-        if (cur.x == cible.x && cur.y == cible.y) {
-            trouve = true;
-            break;
-        }
-
-        for (int i = 0; i < 4; i++) {
-            int nx = cur.x + dirs[i][0];
-            int ny = cur.y + dirs[i][1];
-            if (nx < 0 || nx >= COLONNES || ny < 0 || ny >= LIGNES) continue;
-            if (visite[ny][nx]) continue;
-            if (est_obstacle(sim->grille[ny][nx])) continue;
-
-            if (eviter_robots && !(nx == cible.x && ny == cible.y) &&
-                case_occupee_par_autre_robot(sim, idx_robot_ignore, nx, ny)) {
-                continue;
-            }
-
-            visite[ny][nx] = true;
-            parent[ny][nx] = cur;
-            file[queue++] = (Position){nx, ny};
-        }
-    }
-
-    if (!trouve) return false;
-
-    Position etape = cible;
-    while (!(parent[etape.y][etape.x].x == depart.x &&
-             parent[etape.y][etape.x].y == depart.y)) {
-        etape = parent[etape.y][etape.x];
-    }
-    *pas_out = etape;
-    return true;
-}
 
 static Position trouver_point_recharge_le_plus_proche(const Simulation *sim, Position depart, bool uniquement_centre) {
     Position meilleur = depart;
